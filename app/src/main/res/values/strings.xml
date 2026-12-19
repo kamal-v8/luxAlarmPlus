@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">luxAlarm+</string>
+    <string name="power_menu_guard_description">Optional workaround: closes the software power menu only while a luxAlarm+ alarm is ringing. Does not read screen content and cannot block a hardware long-press force shutdown.</string>
 </resources>

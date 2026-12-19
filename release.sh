@@ -62,7 +62,7 @@ fi
 NEXT_VERSION_CODE=$((CURRENT_VERSION_CODE + 1))
 
 info "Current: versionName=$CURRENT_VERSION_NAME, versionCode=$CURRENT_VERSION_CODE"
-info "Next:    SPELLING_VERSION=$NEW_VERSION, versionCode=$NEXT_VERSION_CODE"
+info "Next:    versionName=$NEW_VERSION, versionCode=$NEXT_VERSION_CODE"
 
 # --- Confirm with user ---
 echo ""
@@ -71,7 +71,7 @@ read -rp "Proceed with release $TAG? [y/N] " confirm
 
 # --- Update version in build file ---
 sed -i "s/versionCode = $CURRENT_VERSION_CODE/versionCode = $NEXT_VERSION_CODE/" "$GRADLE_FILE"
-sed -i "s/versionName = \"$CURRENT_VERSION_NAME\"/versionName = \"$NEW_VERSION\"/" "GRADLE_FILE"
+sed -i "s/versionName = \"$CURRENT_VERSION_NAME\"/versionName = \"$NEW_VERSION\"/" "$GRADLE_FILE"
 
 info "Updated $GRADLE_FILE: versionCode=$NEXT_VERSION_CODE, versionName=$NEW_VERSION"
 
@@ -107,5 +107,5 @@ echo "========================================"
 info "Release $TAG published!"
 echo "========================================"
 echo ""
-echo "GitHub Release: https://github.com/kamal-v8/LuxAlarm/releases/tag/$TAG"
+echo "GitHub Release: https://github.com/kamal-v8/luxAlarmPlus/releases/tag/$TAG"
 echo ""

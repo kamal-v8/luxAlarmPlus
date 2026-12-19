@@ -30,6 +30,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -190,9 +191,16 @@ fun AlarmScreen(
                 )
             }
         } else {
+            val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
             LazyColumn(
-                modifier = Modifier.padding(innerPadding),
-                contentPadding = PaddingValues(16.dp),
+                modifier = Modifier.fillMaxSize().consumeWindowInsets(innerPadding),
+                contentPadding =
+                    PaddingValues(
+                        start = innerPadding.calculateStartPadding(layoutDirection) + 16.dp,
+                        top = innerPadding.calculateTopPadding() + 16.dp,
+                        end = innerPadding.calculateEndPadding(layoutDirection) + 16.dp,
+                        bottom = innerPadding.calculateBottomPadding() + 96.dp,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(alarms, key = { it.id }) { alarm ->

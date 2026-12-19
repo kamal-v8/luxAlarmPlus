@@ -56,6 +56,13 @@ interface IAlarmRepository {
     suspend fun rescheduleAfterBoot(): Boolean
 
     /**
+     * Re-triggers an alarm that was actively ringing when the device rebooted.
+     * Uses its own [AlarmManager] slot so it does not clobber future alarms
+     * or missed-alarm retries, and works before first unlock (direct boot).
+     */
+    suspend fun resumeRingingAlarmAfterBoot(state: RingingAlarmState): Boolean = false
+
+    /**
      * Applies the work that could not be done while the device was locked
      * (deactivating one-shot alarms that fired) and re-syncs the
      * device-protected mirror of the schedule.

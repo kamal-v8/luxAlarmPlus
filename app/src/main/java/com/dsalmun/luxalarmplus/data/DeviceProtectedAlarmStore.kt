@@ -84,18 +84,19 @@ class DeviceProtectedAlarmStore(context: Context) {
             if (state.volume != null) putFloat(KEY_RINGING_VOLUME, state.volume)
             else remove(KEY_RINGING_VOLUME)
             putBoolean(KEY_RINGING_VIBRATION_ENABLED, state.vibrationEnabled)
+            putBoolean(KEY_RINGING_IS_WAKE_UP_CHECK, state.isWakeUpCheck)
         }
     }
 
     fun loadRingingState(): RingingAlarmState? {
         if (!prefs.contains(KEY_RINGING_ALARM_ID)) return null
         val alarmId = prefs.getInt(KEY_RINGING_ALARM_ID, -1)
-        if (alarmId < 0) return null
         val ringtoneUri = prefs.getString(KEY_RINGING_RINGTONE_URI, null)
         val volume =
             if (prefs.contains(KEY_RINGING_VOLUME)) prefs.getFloat(KEY_RINGING_VOLUME, 1f) else null
         val vibrationEnabled = prefs.getBoolean(KEY_RINGING_VIBRATION_ENABLED, true)
-        return RingingAlarmState(alarmId, ringtoneUri, volume, vibrationEnabled)
+        val isWakeUpCheck = prefs.getBoolean(KEY_RINGING_IS_WAKE_UP_CHECK, false)
+        return RingingAlarmState(alarmId, ringtoneUri, volume, vibrationEnabled, isWakeUpCheck)
     }
 
     fun clearRingingState() {
@@ -104,6 +105,7 @@ class DeviceProtectedAlarmStore(context: Context) {
             remove(KEY_RINGING_RINGTONE_URI)
             remove(KEY_RINGING_VOLUME)
             remove(KEY_RINGING_VIBRATION_ENABLED)
+            remove(KEY_RINGING_IS_WAKE_UP_CHECK)
         }
     }
 
@@ -185,6 +187,7 @@ class DeviceProtectedAlarmStore(context: Context) {
         private const val KEY_RINGING_RINGTONE_URI = "ringing_ringtone_uri"
         private const val KEY_RINGING_VOLUME = "ringing_volume"
         private const val KEY_RINGING_VIBRATION_ENABLED = "ringing_vibration_enabled"
+        private const val KEY_RINGING_IS_WAKE_UP_CHECK = "ringing_is_wake_up_check"
         private const val KEY_PENDING_DEACTIVATIONS = "pending_deactivations"
     }
 }

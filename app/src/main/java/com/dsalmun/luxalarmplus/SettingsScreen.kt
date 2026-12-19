@@ -16,13 +16,22 @@
  */
 package com.dsalmun.luxalarmplus
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Build
+import android.provider.Settings
+import androidx.core.net.toUri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -84,19 +93,64 @@ fun rememberLightSensorValue(): Float {
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-
 @Composable
-fun SettingsScreen(onBackClick: () -> Unit) {
+fun SettingsScreen(
+    onBackClick: () -> Unit,
+    onDiagnosticsClick: () -> Unit = {},
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val settingsManager = remember { AppContainer.settingsManager }
+
     val requiredLuxLevel by settingsManager.requiredLuxLevel.collectAsState()
-    var sliderValue by remember(requiredLuxLevel) { mutableFloatStateOf(requiredLuxLevel) }
+    var luxSlider by remember(requiredLuxLevel) { mutableFloatStateOf(requiredLuxLevel) }
     val currentLightLevel = rememberLightSensorValue()
 
-    val lockScreenPinEnabled by settingsManager.lockScreenPinEnabled.collectAsState()
     val luxHoldTimerEnabled by settingsManager.luxHoldTimerEnabled.collectAsState()
     val luxHoldDurationSeconds by settingsManager.luxHoldDurationSeconds.collectAsState()
-    var durationSliderValue by remember(luxHoldDurationSeconds) {
+    var holdSlider by remember(luxHoldDurationSeconds) {
         mutableFloatStateOf(luxHoldDurationSeconds.toFloat())
+    }
+
+    val volumeRampEnabled by settingsManager.volumeRampEnabled.collectAsState()
+    val sunriseGlowEnabled by settingsManager.sunriseGlowEnabled.collectAsState()
+    val volumeRampDurationSeconds by settingsManager.volumeRampDurationSeconds.collectAsState()
+    var rampSlider by remember(volumeRampDurationSeconds) {
+        mutableFloatStateOf(volumeRampDurationSeconds.toFloat())
+    }
+
+    val volumeFloorEnabled by settingsManager.volumeFloorEnabled.collectAsState()
+    val volumeFloorPercent by settingsManager.volumeFloorPercent.collectAsState()
+    var floorSlider by remember(volumeFloorPercent) {
+        mutableFloatStateOf(volumeFloorPercent.toFloat())
+    }
+
+    val wakeUpCheckEnabled by settingsManager.wakeUpCheckEnabled.collectAsState()
+    val wakeUpCheckDelayMinutes by settingsManager.wakeUpCheckDelayMinutes.collectAsState()
+    var wakeUpSlider by remember(wakeUpCheckDelayMinutes) {
+        mutableFloatStateOf(wakeUpCheckDelayMinutes.toFloat())
+    }
+
+    val lockScreenPinEnabled by settingsManager.lockScreenPinEnabled.collectAsState()
+    val blockVolumeButtonsEnabled by settingsManager.blockVolumeButtonsEnabled.collectAsState()
+    val blockPowerMenuEnabled by settingsManager.blockPowerMenuEnabled.collectAsState()
+    val rebootRescheduleEnabled by settingsManager.rebootRescheduleEnabled.collectAsState()
+
+    var showPowerMenuSetupDialog by remember { mutableStateOf(false) }
+
+    var diagSummary by remember { mutableStateOf(collectDiagnosticStatus(context)) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val updated = collectDiagnosticStatus(context)
+                diagSummary = updated
+                if (updated.powerMenuGuardSystemEnabled) {
+                    showPowerMenuSetupDialog = false
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     Scaffold(
@@ -113,336 +167,504 @@ fun SettingsScreen(onBackClick: () -> Unit) {
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    titleContentColor = MaterialTheme.colorScheme.primary,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
                 ),
             )
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier.padding(innerPadding).fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.Top,
+            modifier =
+                Modifier.fillMaxSize()
+                    .consumeWindowInsets(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(innerPadding)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            LuxLevelSetting(
-                currentValue = sliderValue,
-                currentLightLevel = currentLightLevel,
-                onValueChange = { sliderValue = it },
-                onValueChangeFinished = { settingsManager.setRequiredLuxLevel(sliderValue) },
-            )
+            // Compact diagnostics row
+            DiagnosticsBanner(status = diagSummary, onClick = onDiagnosticsClick)
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            LockScreenPinSetting(
-                enabled = lockScreenPinEnabled,
-                onToggle = { settingsManager.setLockScreenPinEnabled(it) },
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            LuxHoldTimerSetting(
-                timerEnabled = luxHoldTimerEnabled,
-                durationSeconds = durationSliderValue,
-                onTimerToggle = { settingsManager.setLuxHoldTimerEnabled(it) },
-                onDurationChange = { durationSliderValue = it },
-                onDurationChangeFinished = {
-                    settingsManager.setLuxHoldDurationSeconds(durationSliderValue.toInt())
-                },
-            )
-        }
-    }
-}
-
-@Composable
-
-private fun LockScreenPinSetting(
-    enabled: Boolean,
-    onToggle: (Boolean) -> Unit,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Lock Screen Pinning",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "When enabled, the alarm screen will keep coming back if you try to navigate away (Home, Recents) until you meet the lux requirement and dismiss it.",
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Switch(
-                    checked = enabled,
-                    onCheckedChange = onToggle,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LuxHoldTimerSetting(
-    timerEnabled: Boolean,
-    durationSeconds: Float,
-    onTimerToggle: (Boolean) -> Unit,
-    onDurationChange: (Float) -> Unit,
-    onDurationChangeFinished: () -> Unit,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Lux Hold Timer",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Require the light level to stay above the threshold for a set duration before the alarm can be turned off.",
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Switch(
-                    checked = timerEnabled,
-                    onCheckedChange = onTimerToggle,
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Modern timer control card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                ),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    // Duration display
+            // LIGHT
+            SettingsSection(title = "LIGHT") {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
                     ) {
                         Text(
-                            text = "${durationSeconds.toInt()}",
-                            fontSize = 40.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.primary,
+                            text = "Light threshold",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Column {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
-                                text = "seconds",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                text = "Now ${currentLightLevel.toInt()} lx",
+                                fontSize = 12.sp,
+                                color =
+                                    if (currentLightLevel >= luxSlider) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
-                                text = "hold duration",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                text = "${luxSlider.toInt()} lx",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
                             )
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    // Slider with min/max labels
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "${SettingsManager.MIN_LUX_HOLD_DURATION}s",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        )
-                        Slider(
-                            value = durationSeconds,
-                            onValueChange = onDurationChange,
-                            onValueChangeFinished = onDurationChangeFinished,
-                            valueRange = SettingsManager.MIN_LUX_HOLD_DURATION.toFloat()..SettingsManager.MAX_LUX_HOLD_DURATION.toFloat(),
-                            steps = SettingsManager.MAX_LUX_HOLD_DURATION - SettingsManager.MIN_LUX_HOLD_DURATION - 1,
-                            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-                            colors = SliderDefaults.colors(
-                                thumbColor = MaterialTheme.colorScheme.primary,
-                                activeTrackColor = MaterialTheme.colorScheme.primary,
-                                inactiveTrackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.2f),
-                            ),
-                        )
-                        Text(
-                            text = "${SettingsManager.MAX_LUX_HOLD_DURATION}s",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Progress bar
-                    val progress =
-                        (durationSeconds - SettingsManager.MIN_LUX_HOLD_DURATION) /
-                        (SettingsManager.MAX_LUX_HOLD_DURATION - SettingsManager.MIN_LUX_HOLD_DURATION).toFloat()
-
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f),
+                    Slider(
+                        value = luxSlider,
+                        onValueChange = { luxSlider = it },
+                        onValueChangeFinished = { settingsManager.setRequiredLuxLevel(luxSlider) },
+                        valueRange = SettingsManager.MIN_LUX_LEVEL..SettingsManager.MAX_LUX_LEVEL,
                     )
+                }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                SettingsDivider()
 
-                    Text(
-                        text = "Keep light above the threshold for this duration to dismiss the alarm",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                ToggleRow(
+                    title = "Hold timer",
+                    subtitle = "Require bright light for ${holdSlider.toInt()}s before dismiss",
+                    checked = luxHoldTimerEnabled,
+                    onCheckedChange = { settingsManager.setLuxHoldTimerEnabled(it) },
+                )
+                AnimatedVisibility(visible = luxHoldTimerEnabled) {
+                    InlineSlider(
+                        label = "Duration",
+                        valueLabel = "${holdSlider.toInt()}s",
+                        value = holdSlider,
+                        onValueChange = { holdSlider = it },
+                        onValueChangeFinished = {
+                            settingsManager.setLuxHoldDurationSeconds(holdSlider.toInt())
+                        },
+                        valueRange =
+                            SettingsManager.MIN_LUX_HOLD_DURATION.toFloat()..
+                                SettingsManager.MAX_LUX_HOLD_DURATION.toFloat(),
                     )
                 }
             }
+
+            // WAKE-UP
+            SettingsSection(title = "WAKE-UP") {
+                ToggleRow(
+                    title = "Gradual volume ramp",
+                    subtitle = "Fade audio up smoothly",
+                    checked = volumeRampEnabled,
+                    onCheckedChange = { settingsManager.setVolumeRampEnabled(it) },
+                )
+                SettingsDivider()
+                ToggleRow(
+                    title = "Sunrise screen glow",
+                    subtitle = "Warm indigo-to-morning light screen",
+                    checked = sunriseGlowEnabled,
+                    onCheckedChange = { settingsManager.setSunriseGlowEnabled(it) },
+                )
+                AnimatedVisibility(visible = volumeRampEnabled || sunriseGlowEnabled) {
+                    InlineSlider(
+                        label = "Transition",
+                        valueLabel = "${rampSlider.toInt()}s",
+                        value = rampSlider,
+                        onValueChange = { rampSlider = it },
+                        onValueChangeFinished = {
+                            settingsManager.setVolumeRampDurationSeconds(rampSlider.toInt())
+                        },
+                        valueRange =
+                            SettingsManager.MIN_VOLUME_RAMP_DURATION.toFloat()..
+                                SettingsManager.MAX_VOLUME_RAMP_DURATION.toFloat(),
+                    )
+                }
+                SettingsDivider()
+                ToggleRow(
+                    title = "Volume floor",
+                    subtitle = "Restore alarm volume if lowered",
+                    checked = volumeFloorEnabled,
+                    onCheckedChange = { settingsManager.setVolumeFloorEnabled(it) },
+                )
+                AnimatedVisibility(visible = volumeFloorEnabled) {
+                    InlineSlider(
+                        label = "Minimum",
+                        valueLabel = "${floorSlider.toInt()}%",
+                        value = floorSlider,
+                        onValueChange = { floorSlider = it },
+                        onValueChangeFinished = {
+                            settingsManager.setVolumeFloorPercent(floorSlider.toInt())
+                        },
+                        valueRange =
+                            SettingsManager.MIN_VOLUME_FLOOR_PERCENT.toFloat()..
+                                SettingsManager.MAX_VOLUME_FLOOR_PERCENT.toFloat(),
+                    )
+                }
+                SettingsDivider()
+                ToggleRow(
+                    title = "Re-ring wake-up check",
+                    subtitle = "Re-ring once if room goes dark again",
+                    checked = wakeUpCheckEnabled,
+                    onCheckedChange = { settingsManager.setWakeUpCheckEnabled(it) },
+                )
+                AnimatedVisibility(visible = wakeUpCheckEnabled) {
+                    InlineSlider(
+                        label = "Delay",
+                        valueLabel = "${wakeUpSlider.toInt()} min",
+                        value = wakeUpSlider,
+                        onValueChange = { wakeUpSlider = it },
+                        onValueChangeFinished = {
+                            settingsManager.setWakeUpCheckDelayMinutes(wakeUpSlider.toInt())
+                        },
+                        valueRange =
+                            SettingsManager.MIN_WAKE_UP_CHECK_DELAY.toFloat()..
+                                SettingsManager.MAX_WAKE_UP_CHECK_DELAY.toFloat(),
+                        steps =
+                            SettingsManager.MAX_WAKE_UP_CHECK_DELAY -
+                                SettingsManager.MIN_WAKE_UP_CHECK_DELAY - 1,
+                    )
+                }
+            }
+
+            // PROTECTION
+            SettingsSection(title = "PROTECTION") {
+                ToggleRow(
+                    title = "Lock screen pinning",
+                    subtitle = "Keep alarm screen on top until dismissed",
+                    checked = lockScreenPinEnabled,
+                    onCheckedChange = { settingsManager.setLockScreenPinEnabled(it) },
+                )
+                SettingsDivider()
+                ToggleRow(
+                    title = "Block volume buttons",
+                    subtitle = "Ignore volume keys while ringing",
+                    checked = blockVolumeButtonsEnabled,
+                    onCheckedChange = { settingsManager.setBlockVolumeButtonsEnabled(it) },
+                )
+                SettingsDivider()
+                ToggleRow(
+                    title = "Dismiss power menu",
+                    subtitle =
+                        if (diagSummary.powerMenuGuardSystemEnabled) {
+                            "Optional • Accessibility active"
+                        } else {
+                            "Optional • Needs Accessibility setup"
+                        },
+                    checked = blockPowerMenuEnabled,
+                    onCheckedChange = { enabled ->
+                        settingsManager.setBlockPowerMenuEnabled(enabled)
+                        if (enabled && !diagSummary.powerMenuGuardSystemEnabled) {
+                            showPowerMenuSetupDialog = true
+                        }
+                    },
+                )
+                AnimatedVisibility(visible = blockPowerMenuEnabled) {
+                    Row(
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Cannot block hardware force-off.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = { showPowerMenuSetupDialog = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Text(
+                                text =
+                                    if (diagSummary.powerMenuGuardSystemEnabled) "Guide"
+                                    else "Setup",
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // SYSTEM
+            SettingsSection(title = "SYSTEM") {
+                ToggleRow(
+                    title = "Reboot recovery",
+                    subtitle = "Re-arm alarms after reboot before unlock (Direct Boot)",
+                    checked = rebootRescheduleEnabled,
+                    onCheckedChange = { settingsManager.setRebootRescheduleEnabled(it) },
+                )
+            }
+
+            Text(
+                text = "Standard Android apps cannot power on a completely shut-down phone or disable a 10–15s hardware force-shutdown.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                lineHeight = 17.sp,
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+
+    if (showPowerMenuSetupDialog) {
+        PowerMenuSetupDialog(
+            serviceEnabled = diagSummary.powerMenuGuardSystemEnabled,
+            onOpenAppInfo = { openAppInfoSettings(context) },
+            onOpenAccessibility = { openAccessibilitySettings(context) },
+            onDismiss = { showPowerMenuSetupDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun PowerMenuSetupDialog(
+    serviceEnabled: Boolean,
+    onOpenAppInfo: () -> Unit,
+    onOpenAccessibility: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text =
+                    if (serviceEnabled) "Power-menu guard active"
+                    else "Enable Accessibility access",
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (serviceEnabled) {
+                    Text(
+                        text =
+                            "luxAlarm+ will auto-close the software power menu (and the Quick Settings shade when Lock Screen Pinning is on) while an alarm is ringing.",
+                        fontSize = 14.sp,
+                    )
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    Text(
+                        text = "Android blocks Accessibility for sideloaded apps until you allow restricted settings:",
+                        fontSize = 13.sp,
+                    )
+                    Text(
+                        text = "1. Tap Accessibility and select luxAlarm+ once. If Android shows \"App was denied access\", close it.",
+                        fontSize = 13.sp,
+                    )
+                    Text(
+                        text = "2. Tap App Info → ⋮ (top-right) → Allow restricted settings → confirm your PIN or fingerprint.",
+                        fontSize = 13.sp,
+                    )
+                    Text(
+                        text = "3. Return to Accessibility → Installed/Downloaded apps → luxAlarm+ → turn On.",
+                        fontSize = 13.sp,
+                    )
+                    Text(
+                        text = "Samsung: if the ⋮ option is missing, temporarily disable Security & privacy → Auto Blocker.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        text = "Open Accessibility settings, select luxAlarm+, and turn the service On.",
+                        fontSize = 13.sp,
+                    )
+                }
+                Text(
+                    text = "Privacy: this service cannot read screen content and ignores all apps except SystemUI. It cannot stop a 10–15s hardware force-shutdown.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onOpenAccessibility) {
+                Text(if (serviceEnabled) "Manage" else "Accessibility")
+            }
+        },
+        dismissButton = {
+            Row {
+                if (!serviceEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    TextButton(onClick = onOpenAppInfo) {
+                        Text("App Info")
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Close")
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun DiagnosticsBanner(
+    status: DiagnosticStatus,
+    onClick: () -> Unit,
+) {
+    val allOk = status.passingChecks == status.totalChecks
+    val bg =
+        if (allOk) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.errorContainer
+    val fg =
+        if (allOk) MaterialTheme.colorScheme.onPrimaryContainer
+        else MaterialTheme.colorScheme.onErrorContainer
+
+    Surface(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        color = bg,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Reliability Diagnostics",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = fg,
+                )
+                Text(
+                    text =
+                        if (allOk) "All ${status.totalChecks} checks passing"
+                        else "${status.passingChecks}/${status.totalChecks} checks passing",
+                    fontSize = 12.sp,
+                    color = fg.copy(alpha = 0.8f),
+                )
+            }
+            Text(
+                text = "Open ›",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = fg,
+            )
         }
     }
 }
 
 @Composable
-private fun LuxLevelSetting(
-    currentValue: Float,
-    currentLightLevel: Float,
-    onValueChange: (Float) -> Unit,
-    onValueChangeFinished: () -> Unit,
+private fun SettingsSection(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
-    val meetsThreshold = currentLightLevel >= currentValue
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = title,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.sp,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(content = content)
+        }
+    }
+}
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+@Composable
+private fun SettingsDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+    )
+}
+
+@Composable
+private fun ToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier.fillMaxWidth()
+                .clickable { onCheckedChange(!checked) }
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Required Light Level",
-                fontSize = 18.sp,
+                text = title,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(modifier = Modifier.height(8.dp))
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun InlineSlider(
+    label: String,
+    valueLabel: String,
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int = 0,
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
-                text = "The minimum light level (in lux) required to turn off the alarm.",
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Current light level display
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors =
-                    CardDefaults.cardColors(
-                        containerColor =
-                            if (meetsThreshold) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceContainerHighest
-                    ),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Current Light Level",
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = "${currentLightLevel.toInt()} lux",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color =
-                            if (meetsThreshold) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "${SettingsManager.MIN_LUX_LEVEL.toInt()}",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                )
-                Slider(
-                    value = currentValue,
-                    onValueChange = onValueChange,
-                    onValueChangeFinished = onValueChangeFinished,
-                    valueRange = SettingsManager.MIN_LUX_LEVEL..SettingsManager.MAX_LUX_LEVEL,
-                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                )
-                Text(
-                    text = "${SettingsManager.MAX_LUX_LEVEL.toInt()}",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                )
-            }
-
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = "${currentValue.toInt()} lux",
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text =
-                    if (meetsThreshold) "✓ Current light level meets threshold"
-                    else "Current light is below threshold",
+                text = label,
                 fontSize = 12.sp,
-                color =
-                    if (meetsThreshold) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                modifier = Modifier.fillMaxWidth(),
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = valueLabel,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
             )
         }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = valueRange,
+            steps = steps,
+        )
+    }
+}
+
+private fun openAccessibilitySettings(context: Context) {
+    try {
+        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    } catch (_: ActivityNotFoundException) {
+        // Device does not expose Accessibility Settings directly.
+    }
+}
+
+private fun openAppInfoSettings(context: Context) {
+    try {
+        context.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = "package:${context.packageName}".toUri()
+            }
+        )
+    } catch (_: ActivityNotFoundException) {
+        // Device does not expose App Info directly.
     }
 }

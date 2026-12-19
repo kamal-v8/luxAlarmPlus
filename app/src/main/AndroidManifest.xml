@@ -43,6 +43,10 @@
             android:directBootAware="true"
             android:exported="false" />
         <receiver
+            android:name=".WakeUpCheckReceiver"
+            android:directBootAware="true"
+            android:exported="false" />
+        <receiver
             android:name=".BootReceiver"
             android:directBootAware="true"
             android:exported="false">
@@ -91,6 +95,25 @@
             android:excludeFromRecents="true"
             android:launchMode="singleInstance"
             android:theme="@style/Theme.LuxAlarm" />
+
+        <!--
+            Optional least-privilege AccessibilityService to auto-dismiss the
+            software power menu only while an alarm is actively ringing.
+            canRetrieveWindowContent="false" prevents reading screen content.
+        -->
+        <service
+            android:name=".PowerMenuGuardService"
+            android:directBootAware="true"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/power_menu_guard_config" />
+        </service>
     </application>
 
 </manifest>

@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
                     state.ringtoneUri?.let { putExtra("ringtone_uri", it) }
                     state.volume?.let { putExtra("volume", it) }
                     putExtra("vibration_enabled", state.vibrationEnabled)
+                    putExtra(AlarmActivity.EXTRA_IS_WAKE_UP_CHECK, state.isWakeUpCheck)
                 }
                 startActivity(intent)
             } else {
@@ -79,16 +80,33 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             LuxAlarmTheme {
-                var showSettings by remember { mutableStateOf(false) }
+                var currentScreen by remember { mutableStateOf(AppScreen.Alarms) }
 
-                BackHandler(enabled = showSettings) { showSettings = false }
-                if (showSettings) {
-                    SettingsScreen(onBackClick = { showSettings = false })
-                } else {
-                    AlarmScreen(onSettingsClick = { showSettings = true })
+                BackHandler(enabled = currentScreen != AppScreen.Alarms) {
+                    currentScreen = when (currentScreen) {
+                        AppScreen.Diagnostics -> AppScreen.Settings
+                        else -> AppScreen.Alarms
+                    }
+                }
+                when (currentScreen) {
+                    AppScreen.Alarms ->
+                        AlarmScreen(onSettingsClick = { currentScreen = AppScreen.Settings })
+                    AppScreen.Settings ->
+                        SettingsScreen(
+                            onBackClick = { currentScreen = AppScreen.Alarms },
+                            onDiagnosticsClick = { currentScreen = AppScreen.Diagnostics },
+                        )
+                    AppScreen.Diagnostics ->
+                        DiagnosticsScreen(onBackClick = { currentScreen = AppScreen.Settings })
                 }
             }
         }
+    }
+
+    private enum class AppScreen {
+        Alarms,
+        Settings,
+        Diagnostics,
     }
 
     private fun requestRequiredPermissions() {

@@ -40,12 +40,14 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
+import android.view.KeyEvent
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -58,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -83,7 +86,20 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
 
     // Screen pinning (self-re-launch approach)
     private var lockScreenPinEnabled by mutableStateOf(SettingsManager.DEFAULT_LOCK_SCREEN_PIN)
+    private var blockVolumeButtonsEnabled = SettingsManager.DEFAULT_BLOCK_VOLUME_BUTTONS
     private var alarmDismissed = false
+
+    // Volume floor, gradual ramp, sunrise glow, and wake-up check state
+    private var volumeFloorEnabled = SettingsManager.DEFAULT_VOLUME_FLOOR_ENABLED
+    private var volumeFloorPercent = SettingsManager.DEFAULT_VOLUME_FLOOR_PERCENT
+    private var volumeRampEnabled = SettingsManager.DEFAULT_VOLUME_RAMP_ENABLED
+    private var volumeRampDurationSeconds = SettingsManager.DEFAULT_VOLUME_RAMP_DURATION
+    private var sunriseGlowEnabled by mutableStateOf(SettingsManager.DEFAULT_SUNRISE_GLOW_ENABLED)
+    private var sunriseProgress by mutableFloatStateOf(1f)
+    private var wakeUpCheckEnabled = SettingsManager.DEFAULT_WAKE_UP_CHECK_ENABLED
+    private var wakeUpCheckDelayMinutes = SettingsManager.DEFAULT_WAKE_UP_CHECK_DELAY
+    private var isWakeUpCheck = false
+    private var alarmStartTimeMs: Long = 0L
 
     // Alarm audio + vibration (owned by the activity, not a service)
     private var mediaPlayer: MediaPlayer? = null
@@ -94,14 +110,73 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
     private var volume: Float? = null
     private var vibrationEnabled: Boolean = true
 
-    // Aggressive periodic relaunch handler - runs every 300ms to reclaim screen from system UI
+    // Periodic handler for volume ramp, sunrise glow, and volume floor enforcement
+    private val effectsHandler = Handler(Looper.getMainLooper())
+    private var lastVolumeFloorCheckMs: Long = 0L
+    private val effectsRunnable = object : Runnable {
+        override fun run() {
+            if (alarmDismissed) return
+            val elapsedMs = System.currentTimeMillis() - alarmStartTimeMs
+
+            if (volumeRampEnabled) {
+                val targetVol = volume?.coerceIn(0f, 1f) ?: 1.0f
+                val effVol = AlarmRingingEffects.computeEffectiveVolume(
+                    targetVolume = targetVol,
+                    elapsedMs = elapsedMs,
+                    rampEnabled = true,
+                    rampDurationSeconds = volumeRampDurationSeconds,
+                )
+                try {
+                    mediaPlayer?.setVolume(effVol, effVol)
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to update ramped volume", e)
+                }
+            }
+
+            if (sunriseGlowEnabled) {
+                sunriseProgress = AlarmRingingEffects.computeProgress(
+                    elapsedMs = elapsedMs,
+                    durationSeconds = volumeRampDurationSeconds,
+                )
+                applyScreenBrightness(
+                    AlarmRingingEffects.computeSunriseBrightness(
+                        elapsedMs = elapsedMs,
+                        sunriseEnabled = true,
+                        durationSeconds = volumeRampDurationSeconds,
+                    )
+                )
+            }
+
+            val now = System.currentTimeMillis()
+            if (volumeFloorEnabled && now - lastVolumeFloorCheckMs >= VOLUME_FLOOR_CHECK_MS) {
+                lastVolumeFloorCheckMs = now
+                enforceVolumeFloor()
+            }
+
+            val rampDone =
+                (!volumeRampEnabled && !sunriseGlowEnabled) ||
+                    elapsedMs >= volumeRampDurationSeconds * 1000L
+            if (!rampDone) {
+                effectsHandler.postDelayed(this, EFFECTS_TICK_MS)
+            } else if (volumeFloorEnabled) {
+                effectsHandler.postDelayed(this, VOLUME_FLOOR_CHECK_MS)
+            }
+        }
+    }
+
+    // Fallback relaunch handler (only runs when lockScreenPinEnabled is true).
+    // Instant reclamation on Home/Recents/shade already happens in
+    // onWindowFocusChanged/onUserLeaveHint/onStop; this only catches rare cases
+    // where focus was lost without triggering another callback.
     private val relaunchHandler = Handler(Looper.getMainLooper())
     private val relaunchRunnable = object : Runnable {
         override fun run() {
-            if (!alarmDismissed && lockScreenPinEnabled) {
+            if (!alarmDismissed && lockScreenPinEnabled && !hasWindowFocus()) {
                 forceRelaunch()
             }
-            relaunchHandler.postDelayed(this, 300)
+            if (!alarmDismissed && lockScreenPinEnabled) {
+                relaunchHandler.postDelayed(this, RELAUNCH_CHECK_MS)
+            }
         }
     }
 
@@ -122,6 +197,7 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
 
         onBackPressedDispatcher.addCallback(
             this,
@@ -134,8 +210,11 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
 
         alarmId = intent.getIntExtra("alarm_id", -1)
         ringtoneUri = intent.getStringExtra("ringtone_uri")
-        volume = if (intent.hasExtra("volume")) intent.getFloatExtra("volume", 1.0f) else null
+        volume =
+            if (intent.hasExtra("volume")) intent.getFloatExtra("volume", 1.0f).coerceIn(0f, 1f)
+            else null
         vibrationEnabled = intent.getBooleanExtra("vibration_enabled", true)
+        isWakeUpCheck = intent.getBooleanExtra(EXTRA_IS_WAKE_UP_CHECK, false)
         // The alarm may fire before the user has unlocked the device, so the
         // settings are read from device-protected storage and every read is
         // guarded: a failure must never crash the alarm screen.
@@ -152,11 +231,35 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
             settings?.getLuxHoldDurationSeconds() ?: SettingsManager.DEFAULT_LUX_HOLD_DURATION
         lockScreenPinEnabled =
             settings?.getLockScreenPinEnabled() ?: SettingsManager.DEFAULT_LOCK_SCREEN_PIN
+        blockVolumeButtonsEnabled =
+            settings?.getBlockVolumeButtonsEnabled() ?: SettingsManager.DEFAULT_BLOCK_VOLUME_BUTTONS
+        volumeFloorEnabled =
+            settings?.getVolumeFloorEnabled() ?: SettingsManager.DEFAULT_VOLUME_FLOOR_ENABLED
+        volumeFloorPercent =
+            settings?.getVolumeFloorPercent() ?: SettingsManager.DEFAULT_VOLUME_FLOOR_PERCENT
+        volumeRampEnabled =
+            settings?.getVolumeRampEnabled() ?: SettingsManager.DEFAULT_VOLUME_RAMP_ENABLED
+        volumeRampDurationSeconds =
+            settings?.getVolumeRampDurationSeconds() ?: SettingsManager.DEFAULT_VOLUME_RAMP_DURATION
+        sunriseGlowEnabled =
+            settings?.getSunriseGlowEnabled() ?: SettingsManager.DEFAULT_SUNRISE_GLOW_ENABLED
+        wakeUpCheckEnabled =
+            settings?.getWakeUpCheckEnabled() ?: SettingsManager.DEFAULT_WAKE_UP_CHECK_ENABLED
+        wakeUpCheckDelayMinutes =
+            settings?.getWakeUpCheckDelayMinutes() ?: SettingsManager.DEFAULT_WAKE_UP_CHECK_DELAY
+        alarmStartTimeMs = System.currentTimeMillis()
+        sunriseProgress = if (sunriseGlowEnabled) 0f else 1f
 
         setupScreenWake()
         setupLightSensor()
         startAlarmSound()
         startVibration()
+        if (volumeFloorEnabled) {
+            enforceVolumeFloor()
+        }
+        if (volumeRampEnabled || sunriseGlowEnabled || volumeFloorEnabled) {
+            effectsHandler.post(effectsRunnable)
+        }
 
         setContent {
             LuxAlarmTheme {
@@ -166,14 +269,19 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
                     luxHoldTimerEnabled = luxHoldTimerEnabled,
                     luxHoldDurationSeconds = luxHoldDurationSeconds,
                     holdElapsedSeconds = holdElapsedSeconds,
+                    sunriseGlowEnabled = sunriseGlowEnabled,
+                    sunriseProgress = sunriseProgress,
+                    isWakeUpCheck = isWakeUpCheck,
                     onStopAlarm = { stopAlarm() },
                 )
             }
         }
         setupFullscreen()
-        // Start the periodic handler regardless of pinning setting — it also
-        // serves as a watchdog to reclaim focus from system UI.
-        relaunchHandler.post(relaunchRunnable)
+        // Only run the periodic focus-check loop when pinning is enabled, and
+        // inside the runnable skip startActivity() whenever we already have focus.
+        if (lockScreenPinEnabled) {
+            relaunchHandler.postDelayed(relaunchRunnable, RELAUNCH_CHECK_MS)
+        }
         setupPinning()
     }
 
@@ -195,8 +303,14 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
 
             val defaultAlarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
             val selectedAlarmUri = ringtoneUri?.toUri()
-            mediaPlayer = createPlayerForUri(selectedAlarmUri, audioAttrs, volume)
-                ?: createPlayerForUri(defaultAlarmUri, audioAttrs, volume)
+            val initialVolume = AlarmRingingEffects.computeEffectiveVolume(
+                targetVolume = volume?.coerceIn(0f, 1f) ?: 1.0f,
+                elapsedMs = 0L,
+                rampEnabled = volumeRampEnabled,
+                rampDurationSeconds = volumeRampDurationSeconds,
+            )
+            mediaPlayer = createPlayerForUri(selectedAlarmUri, audioAttrs, initialVolume)
+                ?: createPlayerForUri(defaultAlarmUri, audioAttrs, initialVolume)
         } catch (e: Exception) {
             Log.w(TAG, "Failed to start alarm sound", e)
         }
@@ -208,6 +322,11 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
         vol: Float? = null,
     ): MediaPlayer? {
         if (uri == null) return null
+        val scheme = uri.scheme?.lowercase(Locale.ROOT)
+        if (scheme != "content" && scheme != "android.resource") {
+            Log.w(TAG, "Ignoring ringtone URI with unsupported scheme: $scheme")
+            return null
+        }
         var player: MediaPlayer? = null
         return try {
             MediaPlayer().apply {
@@ -217,7 +336,10 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
                 setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
                 isLooping = true
                 prepare()
-                if (vol != null) setVolume(vol, vol)
+                if (vol != null) {
+                    val safeVol = vol.coerceIn(0f, 1f)
+                    setVolume(safeVol, safeVol)
+                }
                 start()
             }
         } catch (e: Exception) {
@@ -274,6 +396,7 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
 
     override fun onResume() {
         super.onResume()
+        isInForeground = true
         lightSensor?.let { sensor ->
             sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL)
         }
@@ -284,6 +407,7 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
 
     override fun onPause() {
         super.onPause()
+        isInForeground = false
         sensorManager.unregisterListener(this)
         window.decorView.removeOnLayoutChangeListener(insetsListener)
     }
@@ -315,12 +439,32 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
         // No action needed for light sensor accuracy changes
     }
 
+    private fun enforceVolumeFloor() {
+        val manager = audioManager ?: getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        try {
+            val maxVol = manager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+            val floorVol = AlarmRingingEffects.computeVolumeFloorIndex(maxVol, volumeFloorPercent)
+            val currentVol = manager.getStreamVolume(AudioManager.STREAM_ALARM)
+            if (currentVol < floorVol) {
+                manager.setStreamVolume(AudioManager.STREAM_ALARM, floorVol, 0)
+            }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Unable to enforce alarm volume floor", e)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to read/restore alarm stream volume", e)
+        }
+    }
+
     private fun setupScreenWake() {
         setShowWhenLocked(true)
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        // Max brightness for alarm visibility
-        setMaxBrightness()
+        val initialBrightness = AlarmRingingEffects.computeSunriseBrightness(
+            elapsedMs = 0L,
+            sunriseEnabled = sunriseGlowEnabled,
+            durationSeconds = volumeRampDurationSeconds,
+        )
+        applyScreenBrightness(initialBrightness)
     }
 
     private fun setupFullscreen() {
@@ -338,9 +482,12 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
         }
     }
 
-    private fun setMaxBrightness() {
+    private fun applyScreenBrightness(brightness: Float) {
         val layoutParams = window.attributes
-        layoutParams.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL
+        layoutParams.screenBrightness = brightness.coerceIn(
+            AlarmRingingEffects.MIN_SUNRISE_BRIGHTNESS,
+            WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL,
+        )
         window.attributes = layoutParams
     }
 
@@ -407,6 +554,7 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
             ringtoneUri?.let { putExtra("ringtone_uri", it) }
             volume?.let { putExtra("volume", it) }
             putExtra("vibration_enabled", vibrationEnabled)
+            putExtra(EXTRA_IS_WAKE_UP_CHECK, isWakeUpCheck)
         }
         try {
             startActivity(intent)
@@ -419,6 +567,7 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
                 ringtoneUri?.let { putExtra("ringtone_uri", it) }
                 volume?.let { putExtra("volume", it) }
                 putExtra("vibration_enabled", vibrationEnabled)
+                putExtra(EXTRA_IS_WAKE_UP_CHECK, isWakeUpCheck)
             }
             try {
                 startActivity(fallbackIntent)
@@ -431,8 +580,10 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
     private fun stopAlarm() {
         // Mark as dismissed BEFORE finishing so onStop won't re-launch
         alarmDismissed = true
-        // Stop the periodic relaunch handler to prevent memory leaks
+        isInForeground = false
+        // Stop periodic handlers to prevent leaks
         relaunchHandler.removeCallbacks(relaunchRunnable)
+        effectsHandler.removeCallbacks(effectsRunnable)
         // Release audio and vibration resources
         releaseAlarmResources()
         // Cancel the alarm notification
@@ -447,16 +598,50 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
         } catch (e: Exception) {
             Log.w(TAG, "Failed to clear the ringing state", e)
         }
+        // Schedule a single post-dismissal wake-up check if enabled and this
+        // was a real alarm (not the test alarm or an already-triggered check).
+        if (wakeUpCheckEnabled && alarmId != -1 && !isWakeUpCheck) {
+            WakeUpCheckReceiver.schedule(
+                context = applicationContext,
+                delayMinutes = wakeUpCheckDelayMinutes,
+                alarmId = alarmId,
+                ringtoneUri = ringtoneUri,
+                volume = volume,
+                vibrationEnabled = vibrationEnabled,
+            )
+        }
         finish()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (!alarmDismissed && blockVolumeButtonsEnabled) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_VOLUME_UP,
+                KeyEvent.KEYCODE_VOLUME_DOWN,
+                KeyEvent.KEYCODE_VOLUME_MUTE -> return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        isInForeground = false
+        relaunchHandler.removeCallbacks(relaunchRunnable)
+        effectsHandler.removeCallbacks(effectsRunnable)
         releaseAlarmResources()
     }
 
     companion object {
         private const val TAG = "AlarmActivity"
+        private const val EFFECTS_TICK_MS = 500L
+        private const val VOLUME_FLOOR_CHECK_MS = 1_000L
+        private const val RELAUNCH_CHECK_MS = 750L
+        const val EXTRA_IS_WAKE_UP_CHECK = "is_wake_up_check"
+
+        @Volatile
+        var isInForeground: Boolean = false
+            private set
     }
 }
 
@@ -467,20 +652,49 @@ fun AlarmRingingScreen(
     luxHoldTimerEnabled: Boolean,
     luxHoldDurationSeconds: Int,
     holdElapsedSeconds: Float,
+    sunriseGlowEnabled: Boolean = false,
+    sunriseProgress: Float = 1f,
+    isWakeUpCheck: Boolean = false,
     onStopAlarm: () -> Unit,
 ) {
     val currentTime = remember { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()) }
     val currentDate = remember {
         SimpleDateFormat("EEEE, MMMM dd", Locale.getDefault()).format(Date())
     }
-    val greeting = remember { getTimeBasedGreeting() }
+    val greeting = remember {
+        if (isWakeUpCheck) "Still Awake?" else getTimeBasedGreeting()
+    }
 
+    val p = sunriseProgress.coerceIn(0f, 1f)
     val gradientColors =
-        listOf(
-            Color(0xFF6366F1), // Soft indigo
-            Color(0xFF8B5CF6), // Soft purple
-            Color(0xFFA855F7), // Light purple
-        )
+        if (sunriseGlowEnabled) {
+            if (p < 0.5f) {
+                val t = p * 2f
+                listOf(
+                    lerp(Color(0xFF14112B), Color(0xFF7C2D12), t),
+                    lerp(Color(0xFF2D1B4E), Color(0xFFEA580C), t),
+                    lerp(Color(0xFF4C1D42), Color(0xFFF59E0B), t),
+                )
+            } else {
+                val t = (p - 0.5f) * 2f
+                listOf(
+                    lerp(Color(0xFF7C2D12), Color(0xFFFDE68A), t),
+                    lerp(Color(0xFFEA580C), Color(0xFFFEF3C7), t),
+                    lerp(Color(0xFFF59E0B), Color(0xFFFFFBEB), t),
+                )
+            }
+        } else {
+            listOf(
+                Color(0xFF6366F1), // Soft indigo
+                Color(0xFF8B5CF6), // Soft purple
+                Color(0xFFA855F7), // Light purple
+            )
+        }
+    val useDarkInk = sunriseGlowEnabled && p > 0.62f
+    val onBgColor = if (useDarkInk) Color(0xFF1E1B4B) else Color.White
+    val cardBgColor =
+        if (useDarkInk) Color(0xFF1E1B4B).copy(alpha = 0.08f)
+        else Color.White.copy(alpha = 0.12f)
 
     val luxMeetsThreshold = currentLightLevel >= requiredLightLevel
     val holdTimerComplete =
@@ -502,10 +716,27 @@ fun AlarmRingingScreen(
         contentAlignment = Alignment.Center,
     ) {
         Column(
+            modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            TimeDisplay(greeting, currentDate, currentTime)
+            if (isWakeUpCheck) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = onBgColor.copy(alpha = 0.16f),
+                    modifier = Modifier.padding(bottom = 16.dp),
+                ) {
+                    Text(
+                        text = "WAKE-UP CHECK",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 1.2.sp,
+                        color = onBgColor,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    )
+                }
+            }
+            TimeDisplay(greeting, currentDate, currentTime, onBgColor)
             Spacer(modifier = Modifier.height(48.dp))
             LightSensorIndicator(
                 currentLightLevel = currentLightLevel,
@@ -515,20 +746,27 @@ fun AlarmRingingScreen(
                 luxHoldDurationSeconds = luxHoldDurationSeconds,
                 holdElapsedSeconds = holdElapsedSeconds,
                 holdTimerComplete = holdTimerComplete,
+                onBgColor = onBgColor,
+                cardBgColor = cardBgColor,
             )
-            AlarmControlButton(isButtonEnabled, onStopAlarm)
+            AlarmControlButton(isButtonEnabled, useDarkInk, onStopAlarm)
         }
     }
 }
 
 @Composable
-private fun TimeDisplay(greeting: String, currentDate: String, currentTime: String) {
+private fun TimeDisplay(
+    greeting: String,
+    currentDate: String,
+    currentTime: String,
+    contentColor: Color,
+) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = greeting,
             fontSize = 32.sp,
             fontWeight = FontWeight.Light,
-            color = Color.White.copy(alpha = 0.9f),
+            color = contentColor.copy(alpha = 0.9f),
             textAlign = TextAlign.Center,
         )
 
@@ -538,7 +776,7 @@ private fun TimeDisplay(greeting: String, currentDate: String, currentTime: Stri
             text = currentDate,
             fontSize = 16.sp,
             fontWeight = FontWeight.Normal,
-            color = Color.White.copy(alpha = 0.7f),
+            color = contentColor.copy(alpha = 0.7f),
             textAlign = TextAlign.Center,
         )
 
@@ -548,7 +786,7 @@ private fun TimeDisplay(greeting: String, currentDate: String, currentTime: Stri
             text = currentTime,
             fontSize = 64.sp,
             fontWeight = FontWeight.Light,
-            color = Color.White,
+            color = contentColor,
             textAlign = TextAlign.Center,
         )
     }
@@ -563,10 +801,12 @@ private fun LightSensorIndicator(
     luxHoldDurationSeconds: Int,
     holdElapsedSeconds: Float,
     holdTimerComplete: Boolean,
+    onBgColor: Color,
+    cardBgColor: Color,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(0.8f).padding(bottom = 24.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.1f)),
+        colors = CardDefaults.cardColors(containerColor = cardBgColor),
         shape = RoundedCornerShape(16.dp),
     ) {
         Column(
@@ -578,27 +818,27 @@ private fun LightSensorIndicator(
                 text = "Light Level",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
-                color = Color.White.copy(alpha = 0.7f),
+                color = onBgColor.copy(alpha = 0.7f),
             )
             Text(
                 text = "${currentLightLevel.toInt()} lx",
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (luxMeetsThreshold) Color(0xFF10B981) else Color.White,
+                color = if (luxMeetsThreshold) Color(0xFF059669) else onBgColor,
             )
             Text(
                 text =
                     if (luxMeetsThreshold) "Bright enough!"
                     else "Need ${requiredLightLevel.toInt()} lx minimum",
                 fontSize = 12.sp,
-                color = Color.White.copy(alpha = 0.6f),
+                color = onBgColor.copy(alpha = 0.65f),
                 textAlign = TextAlign.Center,
             )
             if (!luxMeetsThreshold) {
                 Text(
                     text = "Go to a brighter area to turn off alarm",
                     fontSize = 12.sp,
-                    color = Color.White.copy(alpha = 0.8f),
+                    color = onBgColor.copy(alpha = 0.85f),
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(top = 4.dp),
                 )
@@ -625,9 +865,9 @@ private fun LightSensorIndicator(
                     progress = { animatedProgress },
                     modifier = Modifier.fillMaxWidth().height(8.dp),
                     color =
-                        if (holdTimerComplete) Color(0xFF10B981)
-                        else Color(0xFFFBBF24),
-                    trackColor = Color.White.copy(alpha = 0.2f),
+                        if (holdTimerComplete) Color(0xFF059669)
+                        else Color(0xFFD97706),
+                    trackColor = onBgColor.copy(alpha = 0.2f),
                     strokeCap = StrokeCap.Round,
                 )
 
@@ -644,9 +884,9 @@ private fun LightSensorIndicator(
                     fontWeight = FontWeight.Medium,
                     color =
                         when {
-                            holdTimerComplete -> Color(0xFF10B981)
-                            luxMeetsThreshold -> Color(0xFFFBBF24)
-                            else -> Color.White.copy(alpha = 0.6f)
+                            holdTimerComplete -> Color(0xFF059669)
+                            luxMeetsThreshold -> Color(0xFFD97706)
+                            else -> onBgColor.copy(alpha = 0.65f)
                         },
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
@@ -657,7 +897,11 @@ private fun LightSensorIndicator(
 }
 
 @Composable
-private fun AlarmControlButton(isButtonEnabled: Boolean, onStopAlarm: () -> Unit) {
+private fun AlarmControlButton(
+    isButtonEnabled: Boolean,
+    useDarkInk: Boolean,
+    onStopAlarm: () -> Unit,
+) {
     ElevatedButton(
         onClick = onStopAlarm,
         enabled = isButtonEnabled,
@@ -666,12 +910,23 @@ private fun AlarmControlButton(isButtonEnabled: Boolean, onStopAlarm: () -> Unit
         colors =
             ButtonDefaults.elevatedButtonColors(
                 containerColor =
-                    if (isButtonEnabled) Color.White.copy(alpha = 0.95f)
-                    else Color.Gray.copy(alpha = 0.5f),
+                    when {
+                        isButtonEnabled && useDarkInk -> Color(0xFF1E1B4B)
+                        isButtonEnabled -> Color.White.copy(alpha = 0.95f)
+                        else -> Color.Gray.copy(alpha = 0.5f)
+                    },
                 contentColor =
-                    if (isButtonEnabled) Color(0xFF6366F1) else Color.White.copy(alpha = 0.6f),
-                disabledContainerColor = Color.Gray.copy(alpha = 0.3f),
-                disabledContentColor = Color.White.copy(alpha = 0.4f),
+                    when {
+                        isButtonEnabled && useDarkInk -> Color.White
+                        isButtonEnabled -> Color(0xFF6366F1)
+                        else -> Color.White.copy(alpha = 0.6f)
+                    },
+                disabledContainerColor =
+                    if (useDarkInk) Color(0xFF1E1B4B).copy(alpha = 0.22f)
+                    else Color.Gray.copy(alpha = 0.3f),
+                disabledContentColor =
+                    if (useDarkInk) Color(0xFF1E1B4B).copy(alpha = 0.6f)
+                    else Color.White.copy(alpha = 0.4f),
             ),
         elevation =
             ButtonDefaults.elevatedButtonElevation(

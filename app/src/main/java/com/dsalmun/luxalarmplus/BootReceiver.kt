@@ -43,20 +43,38 @@ class BootReceiver : BroadcastReceiver() {
 
         if (!isReschedule) return
 
-        // Cancel any leftover watchdog from before reboot
+        // Cancel any leftover watchdog or wake-up check from before reboot
         try {
             AlarmWatchdogReceiver.cancelWatchdog(context)
+            WakeUpCheckReceiver.cancel(context)
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to cancel watchdog on $action", e)
+            Log.w(TAG, "Failed to cancel watchdog/wake-up check on $action", e)
         }
 
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val locked = !AppContainer.repository.isUserUnlocked()
+                // Capture whether an alarm was actively ringing when the phone
+                // restarted BEFORE clearing the flags. Otherwise restarting
+                // while an alarm rings silently drops that one-shot alarm!
+                val wasRinging = AppContainer.repository.isAlarmRinging()
+                val interruptedState =
+                    if (wasRinging) AppContainer.repository.loadRingingAlarmState() else null
+
                 AppContainer.repository.clearRingingAlarm()
                 AppContainer.repository.clearRingingAlarmState()
                 if (isBoot) {
+                    val rescheduleEnabled = try {
+                        AppContainer.settingsManager.getRebootRescheduleEnabled()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed to read reboot reschedule setting; defaulting to enabled", e)
+                        SettingsManager.DEFAULT_REBOOT_RESCHEDULE
+                    }
+                    if (!rescheduleEnabled) {
+                        Log.i(TAG, "Boot detected ($action): skipped because reboot recovery is disabled in settings")
+                        return@launch
+                    }
                     if (locked) {
                         Log.i(
                             TAG,
@@ -66,6 +84,13 @@ class BootReceiver : BroadcastReceiver() {
                         Log.i(TAG, "Boot detected ($action): rescheduling with missed-alarm retry")
                     }
                     AppContainer.repository.rescheduleAfterBoot()
+                    if (interruptedState != null) {
+                        Log.i(
+                            TAG,
+                            "Boot detected ($action): resuming interrupted ringing alarm ${interruptedState.alarmId}",
+                        )
+                        AppContainer.repository.resumeRingingAlarmAfterBoot(interruptedState)
+                    }
                 } else {
                     Log.i(TAG, "System event ($action): re-scheduling next alarm")
                     AppContainer.repository.scheduleNextAlarm()

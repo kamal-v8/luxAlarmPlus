@@ -50,6 +50,8 @@ class AlarmRepository(
         const val TAG = "AlarmRepository"
         const val NEXT_ALARM_REQUEST_CODE = 0
         const val MISSED_ALARM_REQUEST_CODE = 1
+        const val RESUME_RINGING_REQUEST_CODE = 2
+        const val RESUME_RINGING_DELAY_MS = 5_000L
         const val PREFS_NAME = "alarm_state"
         const val KEY_V1_MIGRATED = "v1_migrated"
 
@@ -207,6 +209,43 @@ class AlarmRepository(
         scheduleAlarmAt(nextSlot.triggerAtMillis, nextSlot.alarms, NEXT_ALARM_REQUEST_CODE)
         scheduleAlarmAt(retryAt, sortedMissed, MISSED_ALARM_REQUEST_CODE)
         refreshMirror()
+        return true
+    }
+
+    override suspend fun resumeRingingAlarmAfterBoot(state: RingingAlarmState): Boolean {
+        if (!canScheduleExactAlarms()) {
+            Log.w(TAG, "resumeRingingAlarmAfterBoot: cannot schedule exact alarms, permission missing")
+            return false
+        }
+        val triggerAt = System.currentTimeMillis() + RESUME_RINGING_DELAY_MS
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent =
+            Intent(context, AlarmReceiver::class.java).apply {
+                putIntegerArrayListExtra("alarm_ids", arrayListOf(state.alarmId))
+                state.ringtoneUri?.let { putExtra("ringtone_uri", it) }
+                state.volume?.let { putExtra("volume", it.coerceIn(0f, 1f)) }
+                putExtra("vibration_enabled", state.vibrationEnabled)
+                putExtra(com.dsalmun.luxalarmplus.AlarmActivity.EXTRA_IS_WAKE_UP_CHECK, state.isWakeUpCheck)
+            }
+        val pendingIntent =
+            PendingIntent.getBroadcast(
+                context,
+                RESUME_RINGING_REQUEST_CODE,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        val showIntent =
+            PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        alarmManager.setAlarmClock(
+            AlarmManager.AlarmClockInfo(triggerAt, showIntent),
+            pendingIntent,
+        )
+        Log.i(TAG, "resumeRingingAlarmAfterBoot: scheduled interrupted alarm ${state.alarmId} in ${RESUME_RINGING_DELAY_MS}ms")
         return true
     }
 

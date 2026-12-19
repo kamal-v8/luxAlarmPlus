@@ -28,6 +28,7 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import com.dsalmun.luxalarmplus.data.RingingAlarmState
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +43,8 @@ class AlarmReceiver : BroadcastReceiver() {
         val volume =
             if (intent?.hasExtra("volume") == true) intent.getFloatExtra("volume", 1.0f) else null
         val vibrationEnabled = intent?.getBooleanExtra("vibration_enabled", true) ?: true
+        val isWakeUpCheck =
+            intent?.getBooleanExtra(AlarmActivity.EXTRA_IS_WAKE_UP_CHECK, false) ?: false
 
         // The alarm may fire while the device is still locked, so nothing here
         // may depend on credential-encrypted storage: the ringing flag and
@@ -54,10 +57,16 @@ class AlarmReceiver : BroadcastReceiver() {
         }
 
         if (isFirstRing) {
+            // Cancel any pending wake-up check from a prior alarm so checks don't overlap.
+            try {
+                WakeUpCheckReceiver.cancel(context)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to cancel pending wake-up check", e)
+            }
             // Persist ringing state so AlarmActivity can reconstruct if killed.
             try {
                 AppContainer.repository.saveRingingAlarmState(
-                    RingingAlarmState(alarmId, ringtoneUri, volume, vibrationEnabled)
+                    RingingAlarmState(alarmId, ringtoneUri, volume, vibrationEnabled, isWakeUpCheck)
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to save the ringing state", e)
@@ -66,7 +75,14 @@ class AlarmReceiver : BroadcastReceiver() {
             // No foreground service is used — this avoids the "Force stop" menu
             // in the notification shade.
             try {
-                postAlarmNotification(context, alarmId, ringtoneUri, volume, vibrationEnabled)
+                postAlarmNotification(
+                    context = context,
+                    alarmId = alarmId,
+                    ringtoneUri = ringtoneUri,
+                    volume = volume,
+                    vibrationEnabled = vibrationEnabled,
+                    isWakeUpCheck = isWakeUpCheck,
+                )
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to post the alarm notification", e)
             }
@@ -82,9 +98,13 @@ class AlarmReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                // The repository defers the deactivation while the device is
-                // locked, and applies it on the next unlock.
-                AppContainer.repository.deactivateOneShotAlarms(alarmIds.toList())
+                // Only deactivate valid Room alarm IDs (ignore test alarm -1).
+                val realIds = alarmIds.filter { it >= 0 }
+                if (realIds.isNotEmpty()) {
+                    // The repository defers the deactivation while the device is
+                    // locked, and applies it on the next unlock.
+                    AppContainer.repository.deactivateOneShotAlarms(realIds)
+                }
                 AppContainer.repository.scheduleNextAlarm()
             } catch (e: Exception) {
                 Log.w(TAG, "Post-alarm housekeeping failed", e)
@@ -124,6 +144,7 @@ class AlarmReceiver : BroadcastReceiver() {
             volume: Float?,
             vibrationEnabled: Boolean,
             notificationId: Int = ALARM_NOTIFICATION_ID,
+            isWakeUpCheck: Boolean = false,
         ) {
             createAlarmNotificationChannel(context, ringtoneUri?.toUri())
 
@@ -131,8 +152,9 @@ class AlarmReceiver : BroadcastReceiver() {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 putExtra("alarm_id", alarmId)
                 ringtoneUri?.let { putExtra("ringtone_uri", it) }
-                volume?.let { putExtra("volume", it) }
+                volume?.let { putExtra("volume", it.coerceIn(0f, 1f)) }
                 putExtra("vibration_enabled", vibrationEnabled)
+                putExtra(AlarmActivity.EXTRA_IS_WAKE_UP_CHECK, isWakeUpCheck)
             }
             val fullScreenPendingIntent = PendingIntent.getActivity(
                 context,
@@ -142,11 +164,16 @@ class AlarmReceiver : BroadcastReceiver() {
             )
 
             val notification = NotificationCompat.Builder(context, ALARM_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setSmallIcon(R.drawable.ic_stat_luxalarm_plus)
+                .setColor(ContextCompat.getColor(context, R.color.notification_accent))
                 .setContentTitle(context.getString(R.string.app_name))
-                .setContentText("Alarm Ringing")
+                .setContentText(
+                    if (isWakeUpCheck) "Wake-up check — turn on the light"
+                    else "Alarm Ringing"
+                )
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setContentIntent(fullScreenPendingIntent)
                 .setFullScreenIntent(fullScreenPendingIntent, true)
                 .setOngoing(true)
                 .build()

@@ -55,6 +55,36 @@ class SettingsManager(context: Context) {
     private val _luxHoldDurationSeconds = MutableStateFlow(getLuxHoldDurationSeconds())
     val luxHoldDurationSeconds: StateFlow<Int> = _luxHoldDurationSeconds.asStateFlow()
 
+    private val _blockVolumeButtonsEnabled = MutableStateFlow(getBlockVolumeButtonsEnabled())
+    val blockVolumeButtonsEnabled: StateFlow<Boolean> = _blockVolumeButtonsEnabled.asStateFlow()
+
+    private val _rebootRescheduleEnabled = MutableStateFlow(getRebootRescheduleEnabled())
+    val rebootRescheduleEnabled: StateFlow<Boolean> = _rebootRescheduleEnabled.asStateFlow()
+
+    private val _volumeFloorEnabled = MutableStateFlow(getVolumeFloorEnabled())
+    val volumeFloorEnabled: StateFlow<Boolean> = _volumeFloorEnabled.asStateFlow()
+
+    private val _volumeFloorPercent = MutableStateFlow(getVolumeFloorPercent())
+    val volumeFloorPercent: StateFlow<Int> = _volumeFloorPercent.asStateFlow()
+
+    private val _volumeRampEnabled = MutableStateFlow(getVolumeRampEnabled())
+    val volumeRampEnabled: StateFlow<Boolean> = _volumeRampEnabled.asStateFlow()
+
+    private val _volumeRampDurationSeconds = MutableStateFlow(getVolumeRampDurationSeconds())
+    val volumeRampDurationSeconds: StateFlow<Int> = _volumeRampDurationSeconds.asStateFlow()
+
+    private val _sunriseGlowEnabled = MutableStateFlow(getSunriseGlowEnabled())
+    val sunriseGlowEnabled: StateFlow<Boolean> = _sunriseGlowEnabled.asStateFlow()
+
+    private val _wakeUpCheckEnabled = MutableStateFlow(getWakeUpCheckEnabled())
+    val wakeUpCheckEnabled: StateFlow<Boolean> = _wakeUpCheckEnabled.asStateFlow()
+
+    private val _wakeUpCheckDelayMinutes = MutableStateFlow(getWakeUpCheckDelayMinutes())
+    val wakeUpCheckDelayMinutes: StateFlow<Int> = _wakeUpCheckDelayMinutes.asStateFlow()
+
+    private val _blockPowerMenuEnabled = MutableStateFlow(getBlockPowerMenuEnabled())
+    val blockPowerMenuEnabled: StateFlow<Boolean> = _blockPowerMenuEnabled.asStateFlow()
+
     init {
         migrateLegacyPreferences()
     }
@@ -94,6 +124,102 @@ class SettingsManager(context: Context) {
         val clamped = seconds.coerceIn(MIN_LUX_HOLD_DURATION, MAX_LUX_HOLD_DURATION)
         prefs.edit { putInt(KEY_LUX_HOLD_DURATION, clamped) }
         _luxHoldDurationSeconds.value = clamped
+    }
+
+    fun getBlockVolumeButtonsEnabled(): Boolean {
+        return prefs.getBoolean(KEY_BLOCK_VOLUME_BUTTONS, DEFAULT_BLOCK_VOLUME_BUTTONS)
+    }
+
+    fun setBlockVolumeButtonsEnabled(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_BLOCK_VOLUME_BUTTONS, enabled) }
+        _blockVolumeButtonsEnabled.value = enabled
+    }
+
+    fun getRebootRescheduleEnabled(): Boolean {
+        return prefs.getBoolean(KEY_REBOOT_RESCHEDULE, DEFAULT_REBOOT_RESCHEDULE)
+    }
+
+    fun setRebootRescheduleEnabled(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_REBOOT_RESCHEDULE, enabled) }
+        _rebootRescheduleEnabled.value = enabled
+    }
+
+    fun getVolumeFloorEnabled(): Boolean {
+        return prefs.getBoolean(KEY_VOLUME_FLOOR_ENABLED, DEFAULT_VOLUME_FLOOR_ENABLED)
+    }
+
+    fun setVolumeFloorEnabled(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_VOLUME_FLOOR_ENABLED, enabled) }
+        _volumeFloorEnabled.value = enabled
+    }
+
+    fun getVolumeFloorPercent(): Int {
+        return prefs.getInt(KEY_VOLUME_FLOOR_PERCENT, DEFAULT_VOLUME_FLOOR_PERCENT)
+            .coerceIn(MIN_VOLUME_FLOOR_PERCENT, MAX_VOLUME_FLOOR_PERCENT)
+    }
+
+    fun setVolumeFloorPercent(percent: Int) {
+        val clamped = percent.coerceIn(MIN_VOLUME_FLOOR_PERCENT, MAX_VOLUME_FLOOR_PERCENT)
+        prefs.edit { putInt(KEY_VOLUME_FLOOR_PERCENT, clamped) }
+        _volumeFloorPercent.value = clamped
+    }
+
+    fun getVolumeRampEnabled(): Boolean {
+        return prefs.getBoolean(KEY_VOLUME_RAMP_ENABLED, DEFAULT_VOLUME_RAMP_ENABLED)
+    }
+
+    fun setVolumeRampEnabled(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_VOLUME_RAMP_ENABLED, enabled) }
+        _volumeRampEnabled.value = enabled
+    }
+
+    fun getVolumeRampDurationSeconds(): Int {
+        return prefs.getInt(KEY_VOLUME_RAMP_DURATION, DEFAULT_VOLUME_RAMP_DURATION)
+            .coerceIn(MIN_VOLUME_RAMP_DURATION, MAX_VOLUME_RAMP_DURATION)
+    }
+
+    fun setVolumeRampDurationSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(MIN_VOLUME_RAMP_DURATION, MAX_VOLUME_RAMP_DURATION)
+        prefs.edit { putInt(KEY_VOLUME_RAMP_DURATION, clamped) }
+        _volumeRampDurationSeconds.value = clamped
+    }
+
+    fun getSunriseGlowEnabled(): Boolean {
+        return prefs.getBoolean(KEY_SUNRISE_GLOW_ENABLED, DEFAULT_SUNRISE_GLOW_ENABLED)
+    }
+
+    fun setSunriseGlowEnabled(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_SUNRISE_GLOW_ENABLED, enabled) }
+        _sunriseGlowEnabled.value = enabled
+    }
+
+    fun getWakeUpCheckEnabled(): Boolean {
+        return prefs.getBoolean(KEY_WAKE_UP_CHECK_ENABLED, DEFAULT_WAKE_UP_CHECK_ENABLED)
+    }
+
+    fun setWakeUpCheckEnabled(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_WAKE_UP_CHECK_ENABLED, enabled) }
+        _wakeUpCheckEnabled.value = enabled
+    }
+
+    fun getWakeUpCheckDelayMinutes(): Int {
+        return prefs.getInt(KEY_WAKE_UP_CHECK_DELAY_MIN, DEFAULT_WAKE_UP_CHECK_DELAY)
+            .coerceIn(MIN_WAKE_UP_CHECK_DELAY, MAX_WAKE_UP_CHECK_DELAY)
+    }
+
+    fun setWakeUpCheckDelayMinutes(minutes: Int) {
+        val clamped = minutes.coerceIn(MIN_WAKE_UP_CHECK_DELAY, MAX_WAKE_UP_CHECK_DELAY)
+        prefs.edit { putInt(KEY_WAKE_UP_CHECK_DELAY_MIN, clamped) }
+        _wakeUpCheckDelayMinutes.value = clamped
+    }
+
+    fun getBlockPowerMenuEnabled(): Boolean {
+        return prefs.getBoolean(KEY_BLOCK_POWER_MENU, DEFAULT_BLOCK_POWER_MENU)
+    }
+
+    fun setBlockPowerMenuEnabled(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_BLOCK_POWER_MENU, enabled) }
+        _blockPowerMenuEnabled.value = enabled
     }
 
     /**
@@ -141,6 +267,16 @@ class SettingsManager(context: Context) {
         private const val KEY_LOCK_SCREEN_PIN = "lock_screen_pin_enabled"
         private const val KEY_LUX_HOLD_TIMER_ENABLED = "lux_hold_timer_enabled"
         private const val KEY_LUX_HOLD_DURATION = "lux_hold_duration_seconds"
+        private const val KEY_BLOCK_VOLUME_BUTTONS = "block_volume_buttons_enabled"
+        private const val KEY_REBOOT_RESCHEDULE = "reboot_reschedule_enabled"
+        private const val KEY_VOLUME_FLOOR_ENABLED = "volume_floor_enabled"
+        private const val KEY_VOLUME_FLOOR_PERCENT = "volume_floor_percent"
+        private const val KEY_VOLUME_RAMP_ENABLED = "volume_ramp_enabled"
+        private const val KEY_VOLUME_RAMP_DURATION = "volume_ramp_duration_seconds"
+        private const val KEY_SUNRISE_GLOW_ENABLED = "sunrise_glow_enabled"
+        private const val KEY_WAKE_UP_CHECK_ENABLED = "wake_up_check_enabled"
+        private const val KEY_WAKE_UP_CHECK_DELAY_MIN = "wake_up_check_delay_minutes"
+        private const val KEY_BLOCK_POWER_MENU = "block_power_menu_enabled"
         private val LEGACY_KEYS =
             listOf(
                 KEY_REQUIRED_LUX_LEVEL,
@@ -156,5 +292,21 @@ class SettingsManager(context: Context) {
         const val DEFAULT_LUX_HOLD_DURATION = 15
         const val MIN_LUX_HOLD_DURATION = 5
         const val MAX_LUX_HOLD_DURATION = 120
+        const val DEFAULT_BLOCK_VOLUME_BUTTONS = false
+        const val DEFAULT_REBOOT_RESCHEDULE = true
+        const val DEFAULT_VOLUME_FLOOR_ENABLED = false
+        const val DEFAULT_VOLUME_FLOOR_PERCENT = 80
+        const val MIN_VOLUME_FLOOR_PERCENT = 10
+        const val MAX_VOLUME_FLOOR_PERCENT = 100
+        const val DEFAULT_VOLUME_RAMP_ENABLED = false
+        const val DEFAULT_VOLUME_RAMP_DURATION = 30
+        const val MIN_VOLUME_RAMP_DURATION = 10
+        const val MAX_VOLUME_RAMP_DURATION = 180
+        const val DEFAULT_SUNRISE_GLOW_ENABLED = false
+        const val DEFAULT_WAKE_UP_CHECK_ENABLED = false
+        const val DEFAULT_WAKE_UP_CHECK_DELAY = 7
+        const val MIN_WAKE_UP_CHECK_DELAY = 5
+        const val MAX_WAKE_UP_CHECK_DELAY = 10
+        const val DEFAULT_BLOCK_POWER_MENU = false
     }
 }

@@ -1,14 +1,15 @@
-<b>Stop Oversleeping with Lux Alarm</b>
+<b>An alarm clock built for heavy sleepers</b>
 
-Tired of hitting snooze and waking up late? Lux Alarm ensures you actually get out of bed by requiring light to silence the alarm.
+luxAlarm+ stays active until your phone's ambient light sensor measures enough brightness to dismiss it. No snooze button, no turning it off in the dark.
 
-<b>How it works</b>
+<b>Features</b>
 
-To stop the alarm, you must get up and open your blinds or turn on the light. The app uses your phone's sensor to detect brightness; by the time the alarm turns off, you are already on your feet and ready to start your day.
-
-<b>Key Features</b>
-
-• Smart Light Detection: Uses your phone's sensor to ensure the alarm only deactivates once your environment is bright.
-• Adjustable Sensitivity: Customize the required light level to account for gloomy weather or different room setups.
-• Modern Interface: A clean, intuitive design based on Material Design 3 for easy navigation.
-• Circadian Support: Waking up with light helps regulate your natural sleep cycle and reduces morning grogginess.
+- Light-based dismissal with configurable lux threshold (1-1000 lx) and optional hold timer (5-120 s)
+- Gradual volume ramp and sunrise screen glow
+- Alarm volume floor with automatic stream restore while ringing
+- Optional post-dismissal wake-up check (re-rings once if the room goes dark again)
+- Lock screen pinning, volume button blocking, and optional power-menu dismissal
+- Direct Boot reboot recovery and interrupted-alarm resume
+- Reliability diagnostics screen with live ambient light graph
+- Local-only operation: no internet permission, no accounts, no analytics, no cloud backup
+- Material Design 3 UI with edge-to-edge layout and dynamic monochrome icon

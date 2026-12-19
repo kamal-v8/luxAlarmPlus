@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Status-bar / notification small icon for luxAlarm+.
+  Pure white alpha-only silhouette matching the forked launcher icon:
+  alarm clock ring, angled bells, hands, left foot, rising sun dome, and '+' badge.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- Top left and right bells -->
+    <path
+        android:pathData="M3.0,7.4L6.2,4.4"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.9" />
+    <path
+        android:pathData="M16.6,7.4L13.4,4.4"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.9" />
+
+    <!-- Clock ring (right arc open where rising sun & '+' badge sit) -->
+    <path
+        android:pathData="M13.15,18.60A6.7,6.7 0,1 1,14.28,7.82"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.0" />
+
+    <!-- Left clock foot (right foot intentionally omitted behind '+' badge) -->
+    <path
+        android:pathData="M5.7,18.7L4.3,20.5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.8" />
+
+    <!-- Clock hands (12 and ~4) -->
+    <path
+        android:pathData="M9.8,12.8L9.8,8.9"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.65" />
+    <path
+        android:pathData="M9.8,12.8L12.6,14.4"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.65" />
+
+    <!-- Rising sun dome on the right (flat horizon) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M14.3,11.9A3.9,3.9 0,0 1,22.1,11.9Z" />
+
+    <!-- '+' badge circle at bottom-right with transparent '+' cutout (evenOdd) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M18.0,13.5a4.1,4.1 0,1 0,0 8.2a4.1,4.1 0,1 0,0 -8.2zM17.15,15.4h1.7v1.35h1.35v1.7h-1.35v1.35h-1.7v-1.35h-1.35v-1.7h1.35z" />
+</vector>

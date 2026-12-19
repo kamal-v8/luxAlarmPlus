@@ -46,3 +46,4 @@ fastlane_key.json
 # Agent configuration
 .agents/
 skills-lock.json
+AGENTS.md

@@ -52,4 +52,5 @@ data class RingingAlarmState(
     val ringtoneUri: String?,
     val volume: Float?,
     val vibrationEnabled: Boolean,
+    val isWakeUpCheck: Boolean = false,
 )

@@ -46,8 +46,13 @@ class AlarmWatchdogReceiver : BroadcastReceiver() {
             Log.w(TAG, "Failed to read the ringing flag", e)
             false
         }
-        if (!isRinging) {
-            // Alarm was dismissed — cancel the watchdog.
+        val now = System.currentTimeMillis()
+        val startedAtMs = intent?.getLongExtra(EXTRA_STARTED_AT_MS, now) ?: now
+
+        if (!shouldContinueWatchdog(isRinging = isRinging, startedAtMs = startedAtMs, nowMs = now)) {
+            if (isRinging) {
+                Log.w(TAG, "Watchdog reached max duration cap; stopping watchdog to save battery")
+            }
             cancelWatchdog(context)
             return
         }
@@ -64,35 +69,54 @@ class AlarmWatchdogReceiver : BroadcastReceiver() {
             return
         }
 
-        Log.w(TAG, "Watchdog fired — alarm should be ringing, re-posting notification")
+        // Only re-post the notification if AlarmActivity is not already visible,
+        // avoiding redundant SystemUI churn and battery drain while ringing normally.
+        if (!AlarmActivity.isInForeground) {
+            Log.w(TAG, "Watchdog fired — AlarmActivity not in foreground, re-posting notification")
+            AlarmReceiver.postAlarmNotification(
+                context = context,
+                alarmId = state.alarmId,
+                ringtoneUri = state.ringtoneUri,
+                volume = state.volume,
+                vibrationEnabled = state.vibrationEnabled,
+                isWakeUpCheck = state.isWakeUpCheck,
+            )
+        }
 
-        // Re-post the notification. The full-screen intent will re-launch
-        // AlarmActivity if it's not already on screen.
-        AlarmReceiver.postAlarmNotification(
-            context = context,
-            alarmId = state.alarmId,
-            ringtoneUri = state.ringtoneUri,
-            volume = state.volume,
-            vibrationEnabled = state.vibrationEnabled,
-        )
-
-        // Reschedule ourselves for the next interval.
-        scheduleWatchdog(context)
+        // Reschedule ourselves for the next interval, carrying the original start time.
+        scheduleWatchdog(context, startedAtMs)
     }
 
     companion object {
         private const val TAG = "AlarmWatchdog"
         private const val WATCHDOG_REQUEST_CODE = 9999
-        private const val WATCHDOG_INTERVAL_MS = 5_000L // 5 seconds
+        private const val WATCHDOG_INTERVAL_MS = 15_000L // 15 seconds (was 5s)
+        const val MAX_WATCHDOG_DURATION_MS = 30 * 60 * 1000L // 30-minute hard safety cap
+        private const val EXTRA_STARTED_AT_MS = "watchdog_started_at_ms"
+
+        internal fun shouldContinueWatchdog(
+            isRinging: Boolean,
+            startedAtMs: Long,
+            nowMs: Long,
+        ): Boolean {
+            if (!isRinging) return false
+            val elapsed = nowMs - startedAtMs
+            if (elapsed < 0L) return true // Clock moved backward briefly; let it run until cap.
+            return elapsed < MAX_WATCHDOG_DURATION_MS
+        }
 
         /**
          * Schedules the watchdog to fire after [WATCHDOG_INTERVAL_MS].
-         * Uses [AlarmManager.setExactAndAllowWhileIdle] so it fires even in Doze.
-         * Call this when the alarm starts ringing.
+         * Uses [AlarmManager.setExactAndAllowWhileIdle] so it fires even in Doze,
+         * bounded by [MAX_WATCHDOG_DURATION_MS] so a stuck flag can never drain
+         * the battery indefinitely.
          */
-        fun scheduleWatchdog(context: Context) {
+        fun scheduleWatchdog(context: Context, startedAtMs: Long = System.currentTimeMillis()) {
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val intent = Intent(context, AlarmWatchdogReceiver::class.java)
+            val intent =
+                Intent(context, AlarmWatchdogReceiver::class.java).apply {
+                    putExtra(EXTRA_STARTED_AT_MS, startedAtMs)
+                }
             val pendingIntent = PendingIntent.getBroadcast(
                 context,
                 WATCHDOG_REQUEST_CODE,
